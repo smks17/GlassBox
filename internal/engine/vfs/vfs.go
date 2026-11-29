@@ -578,6 +578,17 @@ func (f *VFS) Move(src, dst string) error {
 	if err := f.checkPerm(parent, filesystem.PermWrite|filesystem.PermExec); err != nil {
 		return err
 	}
+	// Reject the move before unlinking so the destination cannot become part of a cycle.
+	for ancestor := parent; ancestor != nil; {
+		if ancestor == node {
+			return filesystem.ErrMoveIntoSelf
+		}
+		next, _ := ancestor.Lookup(preDir)
+		if next == ancestor {
+			break
+		}
+		ancestor = next
+	}
 	if err := srcParent.Unlink(srcName); err != nil {
 		return err
 	}
