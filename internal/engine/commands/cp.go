@@ -23,6 +23,11 @@ func (cp Cp) Run(ctx *Context, args []string) int {
 		operands = append(operands, arg)
 	}
 
+	if len(operands) < 2 {
+		fmt.Fprintln(ctx.Stderr, "cp: missing file operand")
+		return 1
+	}
+
 	srcPath := operands[0]
 	dstPath := operands[1]
 

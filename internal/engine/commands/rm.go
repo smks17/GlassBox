@@ -23,6 +23,11 @@ func (rm Rm) Run(ctx *Context, args []string) int {
 		operands = append(operands, arg)
 	}
 
+	if len(operands) == 0 {
+		fmt.Fprintln(ctx.Stderr, "rm: missing operand")
+		return 1
+	}
+
 	path := operands[0]
 
 	if err := ctx.VFS.Remove(path, receives); err != nil {
