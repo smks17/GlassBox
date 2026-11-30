@@ -8,7 +8,7 @@ import (
 )
 
 // AppVersion is the GlassBox application version.
-var AppVersion = Version{Major: 0, Minor: 1, Patch: 0}
+var AppVersion = Version{Major: 0, Minor: 2, Patch: 0}
 
 // Version represents a GlassBox release.
 type Version struct {
