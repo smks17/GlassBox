@@ -31,6 +31,17 @@ type job struct {
 	status  int // how it ended; read only once ended is done
 }
 
+// HasActiveJobs reports whether a background or stopped job still owns work.
+// Callers that mutate or inspect shell state must serialize through Machine.op.
+func (sh *Shell) HasActiveJobs() bool {
+	for _, j := range sh.jobs {
+		if j.ended.Err() == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (sh *Shell) newJob(id int, foreground bool) *job {
 	ended, end := context.WithCancel(context.Background())
 	var lifetime context.Context
