@@ -3,8 +3,10 @@ package engine
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -396,6 +398,15 @@ func (s *Session) runStream(ctx context.Context, src string, out, errOut io.Writ
 
 // Upload writes a file into the session's filesystem.
 func (app *Machine) Upload(path string, data []byte) Result {
+	return app.upload(path, data, false)
+}
+
+// UploadManaged is the bounded transfer API used by browser managed sessions.
+func (app *Machine) UploadManaged(path string, data []byte) Result {
+	return app.upload(path, data, true)
+}
+
+func (app *Machine) upload(path string, data []byte, managed bool) Result {
 	if !app.running() {
 		return Result{ExitCode: 1, Stderr: ErrMachineNotRunning.Error() + "\n"}
 	}
@@ -404,13 +415,106 @@ func (app *Machine) Upload(path string, data []byte) Result {
 	if !app.running() {
 		return app.notRunning()
 	}
+	if managed {
+		if app.busyForStateChange() {
+			return app.uploadError(path, ErrMachineBusy, managed)
+		}
+		if len(data) > MaxManagedFileBytes {
+			return app.uploadError(path, errors.New("file exceeds 5 MiB limit"), managed)
+		}
+		if _, ok := app.session.fs.(*vfs.VFS); !ok {
+			return app.uploadError(path, ErrManagedTransferUnavailable, managed)
+		}
+	}
 	if err := app.session.fs.Create(path); err != nil {
-		return Result{Stderr: fmt.Sprintf("upload: %s: %v\n", path, err), ExitCode: 1, Cwd: app.session.fs.Cwd(), User: app.session.User(), At: app.session.at()}
+		return app.uploadError(path, err, managed)
 	}
 	if err := app.session.fs.Write(path, data, false); err != nil {
-		return Result{Stderr: fmt.Sprintf("upload: %s: %v\n", path, err), ExitCode: 1, Cwd: app.session.fs.Cwd(), User: app.session.User(), At: app.session.at()}
+		if managed {
+			_ = app.session.fs.Remove(path, false)
+		}
+		return app.uploadError(path, err, managed)
 	}
+	app.used = true
 	return Result{ExitCode: 0, Cwd: app.session.fs.Cwd(), User: app.session.User(), At: app.session.at()}
+}
+
+func (app *Machine) uploadError(name string, err error, managed bool) Result {
+	command := "upload"
+	if managed {
+		command = "managed upload"
+	}
+	return Result{Stderr: fmt.Sprintf("%s: %s: %v\n", command, name, err), ExitCode: 1, Cwd: app.session.fs.Cwd(), User: app.session.User(), At: app.session.at()}
+}
+
+type DownloadResult struct {
+	Exists  bool
+	Regular bool
+	Data    []byte
+	Error   string
+}
+
+// Download returns only bounded regular files from the in-memory filesystem.
+// A missing path is represented by Exists=false and an empty Error.
+func (app *Machine) Download(name string) DownloadResult {
+	app.op.Lock()
+	defer app.op.Unlock()
+	if !app.running() {
+		return DownloadResult{Error: ErrMachineNotRunning.Error()}
+	}
+	if app.busyForStateChange() {
+		return DownloadResult{Error: ErrMachineBusy.Error()}
+	}
+	if _, ok := app.session.fs.(*vfs.VFS); !ok {
+		return DownloadResult{Error: ErrManagedTransferUnavailable.Error()}
+	}
+	abs := name
+	if !strings.HasPrefix(abs, "/") {
+		abs = path.Join(app.session.fs.Cwd(), abs)
+	}
+	abs = path.Clean(abs)
+	links, ok := app.session.fs.(filesystem.SymlinkFS)
+	if !ok {
+		return DownloadResult{Error: "filesystem cannot safely inspect symlinks"}
+	}
+	current := "/"
+	for _, part := range strings.Split(strings.TrimPrefix(abs, "/"), "/") {
+		if part == "" || part == "." {
+			continue
+		}
+		current = path.Join(current, part)
+		info, err := links.Lstat(current)
+		if err != nil {
+			if errors.Is(err, filesystem.ErrNotExist) {
+				return DownloadResult{}
+			}
+			return DownloadResult{Error: err.Error()}
+		}
+		if info.Mode&filesystem.ModeSymlink != 0 {
+			return DownloadResult{Exists: true, Error: filesystem.ErrNotRegular.Error()}
+		}
+		if current != abs && !info.IsDir() {
+			return DownloadResult{Exists: true, Error: filesystem.ErrNotDir.Error()}
+		}
+	}
+	info, err := app.session.fs.Stat(abs)
+	if err != nil {
+		if errors.Is(err, filesystem.ErrNotExist) {
+			return DownloadResult{}
+		}
+		return DownloadResult{Error: err.Error()}
+	}
+	if info.IsDir() || info.Mode&filesystem.ModeCharDevice != 0 {
+		return DownloadResult{Exists: true, Error: filesystem.ErrNotRegular.Error()}
+	}
+	if info.Size > MaxManagedFileBytes {
+		return DownloadResult{Exists: true, Regular: true, Error: "file exceeds 5 MiB limit"}
+	}
+	data, err := app.session.fs.Read(abs)
+	if err != nil {
+		return DownloadResult{Exists: true, Regular: true, Error: err.Error()}
+	}
+	return DownloadResult{Exists: true, Regular: true, Data: data}
 }
 
 func (app *Machine) Cwd() string {
