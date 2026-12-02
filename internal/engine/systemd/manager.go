@@ -45,6 +45,18 @@ func (m *Manager) runningLocked(name string) (runningService, bool) {
 	return service, ok && len(service.group.List()) > 0
 }
 
+// HasRunningServices reports whether a managed service still has a process.
+func (m *Manager) HasRunningServices() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for name := range m.active {
+		if _, running := m.runningLocked(name); running {
+			return true
+		}
+	}
+	return false
+}
+
 type control struct {
 	*Manager
 	fs filesystem.FS

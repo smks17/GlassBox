@@ -29,6 +29,8 @@ const (
 
 var ErrMachineNotRunning = errors.New("machine is not running")
 var ErrMachineStopping = errors.New("machine is stopping")
+var ErrMachineBusy = errors.New("machine has active jobs or services")
+
 
 type MachineInfo struct {
 	ID    string

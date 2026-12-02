@@ -87,8 +87,42 @@ func (app *Machine) Snapshot(isShared bool) ([]byte, error) {
 	return app.session.snapshot(isShared)
 }
 
+// SnapshotManaged refuses to capture a state that background work can still mutate.
+func (app *Machine) SnapshotManaged(isShared bool) ([]byte, error) {
+	app.op.Lock()
+	defer app.op.Unlock()
+	if app.busyForStateChange() {
+		return nil, ErrMachineBusy
+	}
+	return app.session.snapshot(isShared)
+}
+
+func (app *Machine) busyForStateChange() bool {
+	sh := app.session.shell
+	return sh.HasActiveJobs() || (sh.Services != nil && sh.Services.HasRunningServices())
+}
+
+// SnapshotReady reports whether snapshot or restore can safely replace state.
+func (app *Machine) SnapshotReady() (bool, string) {
+	app.op.Lock()
+	defer app.op.Unlock()
+	if app.busyForStateChange() {
+		return false, ErrMachineBusy.Error()
+	}
+	return true, ""
+}
+
 // Restore skips command history and service startup when isShared is true.
 func (app *Machine) Restore(data []byte, isShared bool) error {
+	return app.restore(data, isShared, false)
+}
+
+// RestoreManaged is the quiescent restore API for saved or transferred sessions.
+func (app *Machine) RestoreManaged(data []byte, isShared bool) error {
+	return app.restore(data, isShared, true)
+}
+
+func (app *Machine) restore(data []byte, isShared, managed bool) error {
 	// Loading is side-effect free; a rejected snapshot leaves this boot intact.
 	session, err := loadSession(data, isShared)
 	if err != nil {
@@ -96,6 +130,10 @@ func (app *Machine) Restore(data []byte, isShared bool) error {
 	}
 	app.op.Lock()
 	defer app.op.Unlock()
+	if managed && app.busyForStateChange() {
+		session.Close()
+		return ErrMachineBusy
+	}
 	app.mu.Lock()
 	if app.state != MachineRunning && app.state != MachineStopped {
 		app.mu.Unlock()
