@@ -54,6 +54,9 @@ type Machine struct {
 	wasiCache    wasi.Cache
 	ownedCache   wasi.Cache
 	readPassword func(context.Context, string) (string, error)
+	used         bool
+	restored     bool
+	defaultsSet  bool
 }
 
 func NewMachine(id string) (*Machine, error) {
