@@ -10,16 +10,15 @@ interface Props {
   onDone: () => void;
 }
 
-
 export default function BootSequence({ onDone }: Props) {
   const [shown, setShown] = useState("");
   const doneRef = useRef(false);
 
-  const finish = () => {
+  function finish() {
     if (doneRef.current) return;
     doneRef.current = true;
     onDone();
-  };
+  }
 
   useEffect(() => {
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -31,28 +30,32 @@ export default function BootSequence({ onDone }: Props) {
       return () => clearTimeout(timer);
     }
 
-    let i = 0;
-    const interval = setInterval(() => {
-      i++;
-      setShown(fullText.slice(0, i));
-      if (i >= fullText.length) {
+    let visibleCharacters = 0;
+
+    function showNextCharacter() {
+      visibleCharacters += 1;
+      setShown(fullText.slice(0, visibleCharacters));
+
+      if (visibleCharacters >= fullText.length) {
         clearInterval(interval);
         setTimeout(finish, 300);
       }
-    }, MS_PER_CHAR);
+    }
 
-    const skip = () => {
+    function skipAnimation() {
       clearInterval(interval);
       setShown(fullText);
       finish();
-    };
-    window.addEventListener("keydown", skip);
-    window.addEventListener("click", skip);
+    }
+
+    const interval = setInterval(showNextCharacter, MS_PER_CHAR);
+    window.addEventListener("keydown", skipAnimation);
+    window.addEventListener("click", skipAnimation);
 
     return () => {
       clearInterval(interval);
-      window.removeEventListener("keydown", skip);
-      window.removeEventListener("click", skip);
+      window.removeEventListener("keydown", skipAnimation);
+      window.removeEventListener("click", skipAnimation);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once by design
   }, []);
