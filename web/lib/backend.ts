@@ -152,18 +152,24 @@ function encodeSnapshot(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+let authChannel: BroadcastChannel | undefined;
+
+function getAuthChannel(): BroadcastChannel | undefined {
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return;
+  // Sharing the sender with the listener keeps the publishing tab from reloading itself.
+  return authChannel ??= new BroadcastChannel("glassbox-auth");
+}
+
 export function notifyAccountChanged(): void {
-  if (typeof BroadcastChannel === "undefined") return;
-  const channel = new BroadcastChannel("glassbox-auth");
-  channel.postMessage("account-changed");
-  channel.close();
+  getAuthChannel()?.postMessage("account-changed");
 }
 
 export function watchAccountChanges(onChange: () => void): () => void {
-  if (typeof BroadcastChannel === "undefined") return () => {};
-  const channel = new BroadcastChannel("glassbox-auth");
-  channel.onmessage = (event: MessageEvent<unknown>) => {
+  const channel = getAuthChannel();
+  if (!channel) return () => {};
+  function onMessage(event: MessageEvent<unknown>) {
     if (event.data === "account-changed") onChange();
-  };
-  return () => channel.close();
+  }
+  channel.addEventListener("message", onMessage);
+  return () => channel.removeEventListener("message", onMessage);
 }
