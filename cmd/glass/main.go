@@ -25,6 +25,8 @@ func run() int {
 	username := flag.String("username", "", "log in as this simulated user")
 	password := flag.String("password", "", "login password (prompted for when omitted with -username)")
 	showVersion := flag.Bool("version", false, "print the GlassBox version and exit")
+	openSession := flag.String("open-session", "", "open a saved account session by ID")
+	saveSession := flag.String("save-session", "", "save a new account session with this name on exit")
 	var loads loadList
 	flag.Var(&loads, "load", "copy a host file into the machine before it starts, as `host:path` (repeatable)")
 	var published publishFlags
@@ -46,12 +48,40 @@ func run() int {
 		return 2
 	}
 
+	reader := bufio.NewReader(os.Stdin)
+	var remote *accountClient
+	if *openSession != "" || *saveSession != "" {
+		if *onDisk {
+			fmt.Fprintln(os.Stderr, "account sessions require the in-memory filesystem")
+			return 2
+		}
+		var err error
+		remote, err = newAccountClient()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		if remote.token == "" {
+			if err := remote.login(reader); err != nil {
+				fmt.Fprintln(os.Stderr, "account login:", err)
+				return 1
+			}
+			defer func() {
+				if err := remote.request("POST", "/auth/logout", nil, nil); err != nil {
+					fmt.Fprintln(os.Stderr, "account logout:", err)
+				}
+			}()
+		}
+	}
 	app, err := start(*onDisk)
 	defer func() {
 		if app != nil {
 			_ = app.Close(context.Background())
 		}
 	}()
+	if err == nil && *openSession != "" {
+		err = remote.restore(app, *openSession)
+	}
 	if err == nil && *hostNetwork {
 		err = attachHostNetwork(app)
 	}
@@ -65,7 +95,7 @@ func run() int {
 		fmt.Fprintf(os.Stderr, "%s: %v\n", engine.ShellName, err)
 		return 1
 	}
-	if !*onDisk {
+	if !*onDisk && *openSession == "" {
 		if err := installToolchain(app); err != nil {
 			fmt.Fprintf(os.Stderr, "%s: installing the toolchain: %v\n", engine.ShellName, err)
 			return 1
@@ -76,9 +106,8 @@ func run() int {
 		return 1
 	}
 	app.SetBackgroundOutput(os.Stdout, os.Stderr)
-	reader := bufio.NewReader(os.Stdin)
 	// Scripts keep their default identity unless login was explicitly requested.
-	if !*onDisk && (credentials.username != "" || len(flag.Args()) == 0) {
+	if !*onDisk && (credentials.username != "" || (*openSession == "" && len(flag.Args()) == 0)) {
 		if !login(app, reader, credentials, os.Stdout, os.Stderr) {
 			return 1
 		}
@@ -88,10 +117,21 @@ func run() int {
 	}
 
 	// A named file is run as a script, with the rest of the arguments as $1
+	var status int
 	if args := flag.Args(); len(args) > 0 {
-		return runFile(app, args[0], args[1:])
+		status = runFile(app, args[0], args[1:])
+	} else {
+		status = repl(app, reader)
 	}
-	return repl(app, reader)
+	if *saveSession != "" {
+		id, err := remote.save(app, *saveSession)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "save session:", err)
+			return 1
+		}
+		fmt.Fprintln(os.Stderr, "Saved session", id)
+	}
+	return status
 }
 
 // loadList is the -load flags: host files to copy into the machine. Reading
