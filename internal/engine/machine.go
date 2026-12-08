@@ -30,7 +30,9 @@ const (
 var ErrMachineNotRunning = errors.New("machine is not running")
 var ErrMachineStopping = errors.New("machine is stopping")
 var ErrMachineBusy = errors.New("machine has active jobs or services")
+var ErrManagedTransferUnavailable = errors.New("managed file transfer requires the in-memory filesystem")
 
+const MaxManagedFileBytes = 5 << 20
 
 type MachineInfo struct {
 	ID    string
