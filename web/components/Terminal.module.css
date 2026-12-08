@@ -106,3 +106,21 @@
   color: var(--dim);
   flex-shrink: 0;
 }
+
+.transfers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  font-size: 0.85rem;
+}
+
+.transfers input,
+.transfers button {
+  color: var(--fg);
+  background: var(--bg-raised);
+  border: 1px solid var(--dim);
+  padding: 0.25rem 0.5rem;
+  font: inherit;
+}

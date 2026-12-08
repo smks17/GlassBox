@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { complete, execute, loadEngine, loadSession, upload } from "@/lib/wasm-bridge";
-import { fetchSession } from "@/lib/backend";
-import styles from "./Terminal.module.css";
+import { complete, download, execute, upload, type ExecResult } from "@/lib/wasm-bridge";
+import styles from "@/components/Terminal.module.css";
 
 const MAX_ENTRIES = 500;
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 interface Entry {
   at: string;
@@ -20,14 +20,18 @@ function promptFor(user: string, cwd: string) {
   return `${user}:${cwd} ${user === "root" ? "#" : "$"}`;
 }
 
-export default function Terminal() {
-  const [ready, setReady] = useState(false)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [entries, setEntries] = useState<Entry[]>([])
-  const [input, setInput] = useState("")
-  // Fresh browser sessions log in as root in the WASM entry point.
-  const [cwd, setCwd] = useState("/root")
-  const [user, setUser] = useState("root")
+interface TerminalProps {
+  authenticated: boolean;
+  disabled: boolean;
+  onDirty: () => void;
+  onError: (message: string | null) => void;
+}
+
+export default function Terminal({ authenticated, disabled, onDirty, onError }: TerminalProps) {
+  const [location, setLocation] = useState({ cwd: "/root", user: "root" });
+  const { cwd, user } = location;
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [input, setInput] = useState("");
 
   const [history, setHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState<number | null>(null);
@@ -35,56 +39,53 @@ export default function Terminal() {
   const [completions, setCompletions] = useState<string[]>([]);
 
   const [dragActive, setDragActive] = useState(false);
+  const [downloadPath, setDownloadPath] = useState("");
 
   const inputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
+  // Reading a file takes time. Check this again before writing it to the machine.
+  const transferAllowed = useRef(false);
   useEffect(() => {
-    loadEngine()
-      .then(async () => {
-        const sessionId = new URLSearchParams(window.location.search).get("session");
-        if (sessionId && window.confirm("Open this shared session? Only open links from people you trust. Enabled services will stay stopped.")) {
-          try {
-            const bytes = await fetchSession(sessionId);
-            if (loadSession(bytes)) {
-              const res = execute("pwd");
-              setCwd(res.stdout.trim());
-              setUser(res.user);
-            }
-          } catch {
-            // Bad or missing link: fall back to the fresh session already
-            // running rather than blocking the terminal from loading.
-          }
-        }
-        setReady(true);
-      })
-      .catch((err: Error) => setLoadError(err.message))
-  }, [])
+    transferAllowed.current = authenticated && !disabled;
+    return () => {
+      transferAllowed.current = false;
+    };
+  }, [authenticated, disabled]);
 
   useEffect(() => {
     if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [entries, completions])
+  }, [entries, completions]);
 
   // autoFocus on the <input> only fires once, at mount — and the input is
   // still `disabled` at that point (the engine hasn't loaded yet), so
   // browsers skip it. Focus explicitly the moment it becomes usable instead.
   useEffect(() => {
-    if (ready) {
+    if (!disabled) {
+      const { cwd, user } = execute("");
+      // The prompt reads current WASM state after startup or restore.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setLocation({ cwd, user });
       inputRef.current?.focus();
     }
-  }, [ready])
+  }, [disabled]);
+
+  function addEntry(line: string, result: ExecResult) {
+    const entry = { user, cwd, line, at: result.at, stdout: result.stdout, stderr: result.stderr };
+    setEntries((previous) => [...previous, entry].slice(-MAX_ENTRIES));
+  }
 
   function runLine(line: string) {
-    const res = execute(line);
+    const result = execute(line);
     // The entry keeps the prompt the line was typed at, so a `su` shows up
     // on the next line rather than rewriting its own.
-    setEntries((prev) => [...prev, { at: res.at, user, cwd, line, stdout: res.stdout, stderr: res.stderr }].slice(-MAX_ENTRIES));
-    setCwd(res.cwd);
-    setUser(res.user);
+    addEntry(line, result);
+    setLocation({ cwd: result.cwd, user: result.user });
     setHistory((prev) => [...prev, line]);
     setHistoryIndex(null);
+    if (line.trim()) onDirty();
   }
 
   function moveHistory(step: number) {
@@ -139,6 +140,12 @@ export default function Terminal() {
     }
   }
 
+  function changeInput(event: React.ChangeEvent<HTMLInputElement>) {
+    setInput(event.target.value);
+    setHistoryIndex(null);
+    setCompletions([]);
+  }
+
   function focusInput() {
     // A click that ends a text-drag-select still fires as a click; refocusing
     // unconditionally would collapse the selection the user just made.
@@ -147,8 +154,9 @@ export default function Terminal() {
   }
 
   function handleDragOver(event: React.DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
-    setDragActive(true);
+    if (transferAllowed.current) setDragActive(true);
   }
 
   function handleDragLeave(event: React.DragEvent<HTMLDivElement>) {
@@ -156,37 +164,66 @@ export default function Terminal() {
     setDragActive(false);
   }
 
-  async function handleDrop(event: React.DragEvent<HTMLDivElement>) {
+  function handleDrop(event: React.DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setDragActive(false);
+    if (!authenticated) {
+      onError("Sign in to upload files.");
+      return;
+    }
+    void uploadFiles(Array.from(event.dataTransfer.files));
+  }
 
-    const files = Array.from(event.dataTransfer.files);
-    const results = await Promise.all(
-      files.map(async (file) => {
+  function pickFiles(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = "";
+    void uploadFiles(files);
+  }
+
+  async function uploadFiles(files: File[]) {
+    onError(null);
+    for (const file of files) {
+      if (!transferAllowed.current) return;
+      if (file.size > MAX_FILE_BYTES) {
+        onError(`${file.name} exceeds the 5 MiB file limit.`);
+        continue;
+      }
+      if (!file.name || file.name === "." || file.name === ".." || file.name.includes("/")) {
+        onError("Choose a file with a valid name.");
+        continue;
+      }
+      try {
         const bytes = new Uint8Array(await file.arrayBuffer());
-        return { file, res: upload("/downloads/" + file.name, bytes) };
-      })
-    );
-
-    setEntries((prev) => [
-      ...prev,
-      ...results.map(({ file, res }) => ({
-        at: res.at,
-        user,
-        cwd,
-        line: `upload ${file.name}`,
-        stdout: res.stdout,
-        stderr: res.stderr,
-      })),
-    ].slice(-MAX_ENTRIES));
-    if (results.length > 0) {
-      setCwd(results[results.length - 1].res.cwd);
-      setUser(results[results.length - 1].res.user);
+        if (!transferAllowed.current) return;
+        const result = upload(`${cwd}/${file.name}`, bytes);
+        addEntry(`upload ${file.name}`, result);
+        if (result.exitCode === 0) onDirty();
+      } catch (error) {
+        onError(error instanceof Error ? error.message : "Could not upload the file.");
+      }
     }
   }
 
-  if (loadError) {
-    return <p className={styles.error}>failed to load engine: {loadError}</p>;
+  function downloadFile(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!transferAllowed.current || !downloadPath.trim()) return;
+    onError(null);
+    try {
+      const file = download(downloadPath);
+      if (file.error || !file.exists || !file.regular) {
+        onError(file.error || "Choose a regular file in the current machine.");
+        return;
+      }
+      const bytes = new Uint8Array(file.data ?? []);
+      const url = URL.createObjectURL(new Blob([bytes]));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = downloadPath.split("/").pop() || "download";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (error) {
+      onError(error instanceof Error ? error.message : "Could not download the file.");
+    }
   }
 
   return (
@@ -199,7 +236,7 @@ export default function Terminal() {
     >
       {dragActive && (
         <div className={styles.dropOverlay} aria-hidden="true">
-          drop to upload to /downloads
+          Drop to upload to {cwd}
         </div>
       )}
       <div className={styles.scrollback} ref={scrollRef}>
@@ -220,14 +257,9 @@ export default function Terminal() {
             ref={inputRef}
             className={styles.input}
             value={input}
-            onChange={(e) => {
-              setInput(e.target.value);
-              setHistoryIndex(null);
-              setCompletions([]);
-            }}
+            onChange={changeInput}
             onKeyDown={handleKeyDown}
-            disabled={!ready}
-            placeholder={ready ? "" : "loading engine..."}
+            disabled={disabled}
             spellCheck={false}
             autoComplete="off"
             autoCapitalize="off"
@@ -238,6 +270,28 @@ export default function Terminal() {
           <div className={styles.completions}>{completions.join("  ")}</div>
         )}
       </div>
+      {authenticated && (
+        <form
+          className={styles.transfers}
+          onSubmit={downloadFile}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <label>
+            Upload file{" "}
+            <input type="file" multiple disabled={disabled} onChange={pickFiles} />
+          </label>
+          <input
+            aria-label="File path"
+            placeholder="File path"
+            value={downloadPath}
+            disabled={disabled}
+            onChange={(event) => setDownloadPath(event.target.value)}
+          />
+          <button type="submit" disabled={disabled || !downloadPath.trim()}>
+            Download
+          </button>
+        </form>
+      )}
     </div>
   );
 }

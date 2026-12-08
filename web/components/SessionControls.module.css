@@ -1,32 +1,168 @@
 .controls {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.5rem 1.5rem;
-  flex-wrap: wrap;
+  flex: none;
+  padding: 0.55rem 1rem;
+  border-bottom: 1px solid var(--dim);
+  color: var(--fg);
+  font-size: 0.82rem;
 }
 
-.link {
+.topRow,
+.row,
+.authForm {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.row,
+.preferences {
+  margin-top: 0.55rem;
+}
+
+.brand {
+  align-self: center;
+  margin-right: 0.5rem;
   color: var(--accent);
-  font-size: 0.85rem;
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.version {
+  color: var(--dim);
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+
+.identity {
+  align-self: center;
+  margin-right: auto;
+}
+
+.opened {
+  align-self: center;
+  color: var(--dim);
+}
+
+.field {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 8rem;
+  color: var(--dim);
+}
+
+.field input,
+.field select,
+.authForm input {
+  max-width: 100%;
+  min-width: 0;
+  padding: 0.24rem 0.4rem;
+  border: 1px solid var(--dim);
+  border-radius: 2px;
+  background: var(--bg-raised);
+  color: var(--fg);
+  font: inherit;
+}
+
+.field input[type="number"] {
+  width: 7rem;
+}
+
+.authForm input {
+  width: 10rem;
+}
+
+.button {
+  min-height: 1.8rem;
+  padding: 0.22rem 0.6rem;
+  border: 1px solid var(--dim);
+  border-radius: 2px;
+  background: var(--bg-raised);
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.button:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.linkButton {
+  min-height: 1.8rem;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.checkField {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 1.8rem;
+}
+
+.preferences summary {
+  color: var(--dim);
+  cursor: pointer;
+}
+
+.preferences[open] summary {
+  margin-bottom: 0.35rem;
+}
+
+.message,
+.error {
+  margin-top: 0.45rem;
+  overflow-wrap: anywhere;
+}
+
+.message {
+  color: var(--accent);
 }
 
 .error {
   color: var(--error);
-  font-size: 0.85rem;
 }
 
-.button {
-  background: var(--bg-raised);
-  color: var(--fg);
-  border: 1px solid var(--dim);
-  font-family: inherit;
-  font-size: 0.85rem;
-  padding: 0.25rem 0.75rem;
-  cursor: pointer;
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
-.button:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+@media (max-width: 700px) {
+  .controls {
+    padding: 0.5rem;
+  }
+
+  .field {
+    flex: 1 1 8rem;
+  }
+
+  .authForm {
+    flex: 1 1 100%;
+  }
+
+  .authForm label {
+    flex: 1 1 9rem;
+  }
+
+  .authForm input {
+    width: 100%;
+  }
 }

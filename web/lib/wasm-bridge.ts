@@ -12,9 +12,16 @@ declare global {
     execute?: (input: string) => ExecResult;
     complete?: (line: string) => Completion;
     upload?: (path: string, data: Uint8Array) => ExecResult;
+    download?: (path: string) => DownloadResult;
+    snapshotReady?: () => SnapshotReadiness;
+    setStartupDefaults?: (cwd: string, timezone: string) => StartupDefaultsResult;
+    setAccountHome?: (accountID: string) => StartupDefaultsResult;
     // Browser sharing uses a snapshot without command history or account password hashes.
     snapshot?: () => Uint8Array | null;
     loadSession?: (data: Uint8Array) => boolean;
+    // Local browser saves retain the private session history and account data.
+    snapshotPrivate?: () => Uint8Array | null;
+    loadSessionPrivate?: (data: Uint8Array) => boolean;
     shutdown?: () => Promise<boolean>;
     __engineReady?: boolean;
   }
@@ -69,6 +76,9 @@ export function execute(input: string): ExecResult {
 }
 
 type Completion = { before: string; matches: string[] };
+export type DownloadResult = { exists: boolean; regular: boolean; data: Uint8Array | null; error: string };
+export type SnapshotReadiness = { ready: boolean; reason: string };
+export type StartupDefaultsResult = { ok: boolean; error: string };
 
 export function complete(line: string): Completion {
   if (!window.complete) {
@@ -84,6 +94,34 @@ export function upload(path: string, data: Uint8Array): ExecResult {
   return window.upload(path, data);
 }
 
+export function download(path: string): DownloadResult {
+  if (!window.download) {
+    throw new Error("download() called before the engine finished loading");
+  }
+  return window.download(path);
+}
+
+export function snapshotReady(): SnapshotReadiness {
+  if (!window.snapshotReady) {
+    throw new Error("snapshotReady() called before the engine finished loading");
+  }
+  return window.snapshotReady();
+}
+
+export function setStartupDefaults(cwd: string, timezone: string): StartupDefaultsResult {
+  if (!window.setStartupDefaults) {
+    throw new Error("setStartupDefaults() called before the engine finished loading");
+  }
+  return window.setStartupDefaults(cwd, timezone);
+}
+
+export function setAccountHome(accountID: string): StartupDefaultsResult {
+  if (!window.setAccountHome) {
+    throw new Error("setAccountHome() called before the engine finished loading");
+  }
+  return window.setAccountHome(accountID);
+}
+
 export function snapshot(): Uint8Array | null {
   if (!window.snapshot) {
     throw new Error("snapshot() called before the engine finished loading");
@@ -96,6 +134,20 @@ export function loadSession(data: Uint8Array): boolean {
     throw new Error("loadSession() called before the engine finished loading");
   }
   return window.loadSession(data);
+}
+
+export function snapshotPrivate(): Uint8Array | null {
+  if (!window.snapshotPrivate) {
+    throw new Error("snapshotPrivate() called before the engine finished loading");
+  }
+  return window.snapshotPrivate();
+}
+
+export function loadSessionPrivate(data: Uint8Array): boolean {
+  if (!window.loadSessionPrivate) {
+    throw new Error("loadSessionPrivate() called before the engine finished loading");
+  }
+  return window.loadSessionPrivate(data);
 }
 
 // Hosts may explicitly release machine resources before discarding the engine.

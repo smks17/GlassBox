@@ -32,6 +32,13 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+.workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
 * {
   box-sizing: border-box;
   padding: 0;
