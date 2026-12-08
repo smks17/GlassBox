@@ -154,6 +154,7 @@ func (app *Machine) restore(data []byte, isShared, managed bool) error {
 	old.Close()
 	app.mu.Lock()
 	app.session = session
+	app.restored = true
 	if app.state == MachineRunning {
 		app.wireBoot(!isShared)
 	}
@@ -319,6 +320,7 @@ func (app *Machine) ExecuteStream(ctx context.Context, line string, out, errOut 
 	if strings.TrimSpace(line) == "" {
 		return session.result(0, Result{})
 	}
+	app.used = true
 	session.shell.History = append(session.shell.History, commands.HistoryEntry{Line: line, At: session.clock.Now()})
 	return session.runStream(ctx, line, out, errOut)
 }
@@ -341,6 +343,7 @@ func (app *Machine) RunScriptStream(ctx context.Context, src string, args []stri
 	}
 	ctx, cancel := app.executionContext(ctx)
 	defer cancel()
+	app.used = true
 	app.session.shell.SetParams(args)
 	return app.session.runStream(ctx, src, out, errOut)
 }
@@ -515,6 +518,63 @@ func (app *Machine) Download(name string) DownloadResult {
 		return DownloadResult{Exists: true, Regular: true, Error: err.Error()}
 	}
 	return DownloadResult{Exists: true, Regular: true, Data: data}
+}
+
+// SetStartupDefaults applies optional defaults once, before a fresh session is
+// used or restored. Restored sessions keep their saved cwd and environment.
+func (app *Machine) SetStartupDefaults(cwd, timezone string) error {
+	app.op.Lock()
+	defer app.op.Unlock()
+	if app.used || app.restored || app.defaultsSet {
+		return errors.New("startup defaults can only be set on a fresh session")
+	}
+	if timezone != "" {
+		if _, err := time.LoadLocation(timezone); err != nil {
+			return fmt.Errorf("invalid timezone %q", timezone)
+		}
+	}
+	if cwd != "" {
+		if err := app.session.fs.Chdir(cwd); err != nil {
+			return fmt.Errorf("initial cwd: %w", err)
+		}
+	}
+	if timezone != "" {
+		app.session.shell.Vars()["TZ"] = timezone
+	}
+	app.defaultsSet = true
+	return nil
+}
+
+// SetAccountHome creates and enters the account's home directory in the
+// in-memory guest filesystem.
+func (app *Machine) SetAccountHome(username string) error {
+	if username == "" || username == "." || username == ".." {
+		return errors.New("invalid account name")
+	}
+	for _, character := range username {
+		if !(character >= 'a' && character <= 'z' ||
+			character >= 'A' && character <= 'Z' ||
+			character >= '0' && character <= '9' ||
+			character == '_' || character == '.' || character == '-') {
+			return errors.New("invalid account name")
+		}
+	}
+	app.op.Lock()
+	defer app.op.Unlock()
+	if app.used || app.restored {
+		return errors.New("account home can only be set on a fresh session")
+	}
+	home := "/home/" + username
+	if err := app.session.fs.Mkdir("/home"); err != nil && !errors.Is(err, filesystem.ErrExists) {
+		return fmt.Errorf("create /home: %w", err)
+	}
+	if err := app.session.fs.Mkdir(home); err != nil && !errors.Is(err, filesystem.ErrExists) {
+		return fmt.Errorf("create account home: %w", err)
+	}
+	if err := app.session.fs.Chdir(home); err != nil {
+		return fmt.Errorf("enter account home: %w", err)
+	}
+	return nil
 }
 
 func (app *Machine) Cwd() string {
